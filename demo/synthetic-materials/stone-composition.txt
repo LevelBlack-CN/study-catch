@@ -1,0 +1,16 @@
+Stone Composition (Synthetic Sample)
+====================================
+
+This is a fully synthetic note. It is intentionally generic so that the OSS
+repository can ship a public demo without exposing any real learning data.
+
+Generic observations:
+- A small stone placed near a plant affects perceived visual rhythm.
+- Rounded edges tend to read as "soft", angular edges read as "hard".
+- Color contrast between stone and surrounding material influences focus.
+
+Generic open questions:
+- How does scale change the perceived softness or hardness?
+- What happens when two stones of contrasting texture are placed together?
+
+No real sample, no real location, no real composition data.

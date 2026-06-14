@@ -1,0 +1,32 @@
+{
+  "name": "study-catch",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local-first, Markdown-first interactive study intake and review system.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "studycatch": "src/cli.mjs"
+  },
+  "dependencies": {
+    "yaml": "2.9.0"
+  },
+  "scripts": {
+    "doctor": "node src/cli.mjs doctor",
+    "demo:e2e": "bash scripts/demo-e2e.sh",
+    "scan:privacy": "node scripts/privacy-scan.mjs",
+    "scan:release": "node scripts/release-scan.mjs",
+    "check:fresh-clone": "bash scripts/fresh-clone-check.sh",
+    "test:bootstrap": "node --test tests/bootstrap/runtime-bootstrap.test.mjs",
+    "test:foundation": "node --test tests/foundation/core-foundation.test.mjs",
+    "test:business": "node --test tests/business/topic-capture-correction.test.mjs",
+    "test:material": "node --test tests/business/material-intake.test.mjs",
+    "test:review-loop": "node --test tests/business/review-loop.test.mjs",
+    "test:feynman-export": "node --test tests/business/feynman-export.test.mjs",
+    "test:release-scan": "node --test tests/business/release-scan.test.mjs",
+    "test": "node --test tests/bootstrap/runtime-bootstrap.test.mjs tests/foundation/core-foundation.test.mjs tests/business/topic-capture-correction.test.mjs tests/business/material-intake.test.mjs tests/business/review-loop.test.mjs tests/business/feynman-export.test.mjs tests/business/release-scan.test.mjs"
+  }
+}

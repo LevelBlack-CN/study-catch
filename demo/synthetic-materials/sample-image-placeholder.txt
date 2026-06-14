@@ -1,0 +1,14 @@
+Sample Image Placeholder (Synthetic)
+====================================
+
+This file is a STAND-IN for a real image attachment. It is intentionally a
+text file so that the OSS repository never ships binary content and never
+depends on a real photo.
+
+When you run the demo script, this file is treated as if it were a `.jpg`
+or `.png` so the Material Intake pipeline can exercise its image-import path
+without requiring a real image.
+
+DO NOT replace this file with a real photo inside the OSS repository. Real
+photos belong in your local data root (outside the repo), managed by the
+StudyCatch CLI via `--config`.

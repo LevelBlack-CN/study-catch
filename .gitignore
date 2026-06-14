@@ -1,0 +1,28 @@
+# Local user configuration
+*.local.yaml
+*.local.yml
+.env
+.env.*
+
+# Private runtime data
+data/
+private/
+runtime-data/
+attachments/
+exports/
+logs/
+
+# Generated outputs
+*.log
+*.tmp
+*.cache
+
+# OS files
+.DS_Store
+
+# Node dependencies
+node_modules/
+
+# Editors
+.vscode/
+.idea/
