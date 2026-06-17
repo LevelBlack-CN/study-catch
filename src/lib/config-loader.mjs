@@ -84,7 +84,10 @@ export function loadConfig({ explicitConfigPath, env = process.env, cwd = proces
   const dataRootRaw = config.workspace.data_root;
   const dataRoot = normalizeAbsolutePath(dataRootRaw, { cwd });
 
-  assertWritableDirectory(dataRoot, 'DATA_ROOT_NOT_FOUND');
+  assertWritableDirectory(dataRoot, {
+    missing: 'DATA_ROOT_NOT_FOUND',
+    notWritable: 'DATA_ROOT_NOT_WRITABLE'
+  });
 
   if (ossRoot) {
     const normOss = normalizeAbsolutePath(ossRoot, { cwd });

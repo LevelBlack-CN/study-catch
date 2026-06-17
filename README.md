@@ -39,6 +39,38 @@ StudyCatch 是一个本地优先、Markdown 优先、可组合 Agent Adapter 的
 7. Private learning data must never enter the public repository
 8. Research Search and Wiki Promotion are deferred by default
 
+## Installation for AI hosts
+
+If an AI host (WorkBuddy, Claude Code CLI, Codex, or any other terminal
+agent) is installing StudyCatch from a public GitHub URL or a ZIP archive,
+the host MUST follow the FIRST_RUN protocol in [`SKILL.md`](./SKILL.md).
+Quick summary:
+
+- **From GitHub URL:** clone → `npm install` → invoke `node src/cli.mjs ...`
+  from the clone. Do NOT rely on a pre-existing global `studycatch` binary
+  unless the user explicitly approves it.
+- **From ZIP:** treat the unzipped Skill root as the source. Locate
+  `src/cli.mjs` inside it. Do NOT silently fall back to an older
+  `npm link`-installed binary.
+- **Workspace:** ask the user to confirm a path inside the host's writable
+  workspace. Verify write access via `studycatch doctor --config <path>` —
+  do not trust the host's file-write tool alone, because a CLI subprocess
+  may have a different permission envelope.
+- **`/tmp` rule:** the user MAY explicitly choose `/tmp` for tests. The
+  Agent MUST NOT silently fall back to `/tmp` when the confirmed path is
+  missing or unwritable.
+- **Runtime report:** after installation, emit:
+  ```text
+  Skill source:    <clone path or ZIP extraction directory>
+  Runtime source:  <absolute path to src/cli.mjs that executed>
+  Config source:   explicit | cwd | home | env
+  Workspace:       <user-confirmed absolute data root>
+  Version:         <output of `studycatch --version`>
+  ```
+
+See [`SKILL.md`](./SKILL.md) for the full FIRST_RUN protocol, exact command
+surface, and host-specific guidance.
+
 ## Quickstart — 10-minute local demo
 
 The fastest way to see StudyCatch do something useful is the synthetic demo

@@ -48,11 +48,26 @@ export function assertExistingDirectory(targetPath, errorCode) {
 }
 
 export function assertWritableDirectory(targetPath, errorCode) {
-  assertExistingDirectory(targetPath, errorCode);
+  const codes = typeof errorCode === 'string'
+    ? { missing: errorCode, notWritable: errorCode }
+    : errorCode;
+  let stat;
+  try {
+    stat = statSync(targetPath);
+  } catch {
+    throw new StudyCatchError(codes.missing, 'Directory does not exist. Create it first (for example with `mkdir -p`), or pick a path inside the current host’s writable workspace.', {});
+  }
+  if (!stat.isDirectory()) {
+    throw new StudyCatchError(codes.missing, 'Path is not a directory.', {});
+  }
   try {
     accessSync(targetPath, fsConstants.W_OK);
   } catch {
-    throw new StudyCatchError(errorCode, `Directory is not writable.`, {});
+    throw new StudyCatchError(
+      codes.notWritable,
+      'The directory exists, but the current host process cannot write to it. Choose a path inside the host’s writable workspace or open that directory as the active workspace. Do not use sudo, chmod, or chown to bypass.',
+      {}
+    );
   }
 }
 
