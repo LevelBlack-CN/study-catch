@@ -261,11 +261,18 @@ describe('FIRST-RUN-STABILIZATION v0.1.1', () => {
       }
     });
 
-    it('documents the Feynman state machine', () => {
+    it('documents the Feynman state machine and matches the runtime error code', () => {
       assert.ok(skillText.includes('draft') && skillText.includes('answered'));
       assert.ok(skillText.includes('feedback') && skillText.includes('completed'));
+      // abandoned must be described as reserved/unreachable, not as an active terminal state.
       assert.ok(skillText.includes('abandoned'));
-      assert.ok(skillText.includes('FEYNMAN_TRANSITION_NOT_ALLOWED'));
+      assert.ok(/reserved/.test(skillText), 'SKILL.md must describe abandoned as reserved');
+      assert.ok(/unreachable/.test(skillText), 'SKILL.md must mark abandoned as currently unreachable in v0.1.1');
+      // The runtime error code is FEYNMAN_INVALID_TRANSITION — the SKILL.md MUST use that code and
+      // MUST NOT use the previously-documented-but-never-implemented FEYNMAN_TRANSITION_NOT_ALLOWED.
+      assert.ok(skillText.includes('FEYNMAN_INVALID_TRANSITION'));
+      assert.ok(!skillText.includes('FEYNMAN_TRANSITION_NOT_ALLOWED'),
+        'SKILL.md must not mention the non-existent FEYNMAN_TRANSITION_NOT_ALLOWED code');
     });
 
     it('documents installation sources (GitHub URL and ZIP)', () => {

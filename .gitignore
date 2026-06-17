@@ -1,6 +1,7 @@
 # Local user configuration
 *.local.yaml
 *.local.yml
+study-catch.config.local.yaml
 .env
 .env.*
 
@@ -11,6 +12,7 @@ runtime-data/
 attachments/
 exports/
 logs/
+StudyCatchData/
 
 # Generated outputs
 *.log

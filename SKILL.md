@@ -202,6 +202,32 @@ Workspace for tests or temporary acceptance. The Agent MUST NOT silently
 fall back to `/tmp` when the user-confirmed path is missing or unwritable.
 If the confirmed path fails, the Agent reports the error and re-asks.
 
+### Existing-wiki refusal recovery
+
+If the user points FIRST_RUN at an existing Markdown / wiki knowledge base
+and `studycatch doctor` refuses it (because the path is non-empty, the
+data root layout is foreign, or write access is denied), the Agent MUST
+NOT:
+
+- run `sudo`, `chmod`, or `chown` to "fix" permissions,
+- silently swap the data root to a different directory,
+- delete or move existing files to "make room" for StudyCatchData/.
+
+Instead, the Agent reports the refusal verbatim and re-asks the user for
+one of three explicit choices:
+
+1. **Pick a different data root** (recommended) — a fresh directory the
+   user owns end-to-end. This is the default recovery path.
+2. **Pre-create `StudyCatchData/`** inside the existing wiki root, then
+   point `data_root` at that subdirectory explicitly. The user must
+   confirm this in writing; the Agent does not pre-create it.
+3. **Skip integration for this session** — fall back to a standalone
+   Workspace under the host's documented writable area, and revisit
+   integration later.
+
+The Agent MUST record the user's choice in the runtime report and never
+silently retry the same path after a refusal.
+
 ## Core commands (v0.1 implemented)
 
 ```text
@@ -267,12 +293,24 @@ because Agents frequently infer non-existent commands from naming symmetry.
 draft      → answered       (feynman answer)
 answered   → feedback       (feynman feedback)
 feedback   → completed      (feynman complete)
-*          → abandoned      (terminal; allowed from any non-terminal state)
 ```
+
+The status `abandoned` is **reserved** in `VALID_INTERACTION_STATUS` but is
+**currently unreachable in v0.1.1**:
+
+- There is no `feynman abandon` CLI command.
+- `VALID_TRANSITIONS` in `src/feynman/feynman-body.mjs` declares
+  `abandoned: []` — no inbound transitions from any other status.
+- Agents MUST NOT assume `abandoned` is reachable in v0.1.1. Treating it as
+  an active terminal state (e.g., trying to "abandon" a Feynman interaction)
+  is unsupported.
+
+Transition contract:
 
 - `feynman complete` is **only** valid from `feedback`.
 - `draft → completed` (skipping feedback) is rejected with
-  `FEYNMAN_TRANSITION_NOT_ALLOWED`.
+  `FEYNMAN_INVALID_TRANSITION`. The same error code is returned for **any**
+  non-listed transition attempt, including attempts to enter `abandoned`.
 - `agent_feedback.verified` is hardcoded `false` in v0.1.1; external
   verification is out of scope.
 
@@ -385,6 +423,69 @@ Run external LLMs that read JSON drafts and write JSON drafts back.
 Generic guidance for the most common AI hosts. Nothing here hardcodes private
 paths or host-specific binaries.
 
+### What "terminal AI host" means in this Skill
+
+A **terminal AI host** is a locally-running agent that can spawn the
+StudyCatch CLI as a subprocess and relay JSON reports back to the user. The
+canonical examples in v0.1.1 are **WorkBuddy**, **Claude Code CLI**, and
+**Codex**. Any equivalent terminal-resident agent (an OpenClaw-style
+runner, a custom LLM CLI, etc.) that can run `node src/cli.mjs` qualifies.
+
+StudyCatch does **not** distribute a host. The host is whatever agent you
+already use to drive your terminal. The Core only consumes one input
+channel — the CLI — and emits one output shape — a JSON report. Anything
+that talks to that channel is a valid host.
+
+The host's responsibilities, not StudyCatch's:
+
+```text
+- Stay online to relay chat-platform messages in real time.
+- Parse user intent and map it onto canonical CLI commands.
+- Provide any LLM/OCR/summarization work the Core refuses to do (see
+  the PDF / Image / OCR boundary below).
+- Read JSON drafts the Core emits and write JSON drafts back for
+  Digest / Feynman / Tag review loops.
+```
+
+### Producing a ZIP for offline hosts
+
+Some hosts (WorkBuddy) import a Skill as a ZIP rather than cloning from
+GitHub. The recommended ways to produce a reproducible, clean ZIP:
+
+```bash
+# Option A — download the source archive from GitHub
+curl -L https://github.com/LevelBlack-CN/study-catch/archive/refs/heads/main.zip \
+  -o study-catch.zip
+
+# Option B — from a local clone, produce a tracked-files-only ZIP
+git archive --format=zip --prefix=study-catch/ HEAD -o study-catch.zip
+```
+
+`git archive` only ships files tracked by git. It never includes
+`node_modules/`, `study-catch.config.local.yaml`, `StudyCatchData/`, or any
+local data root — so the resulting ZIP is shareable-safe by construction.
+Do not `zip -r` a working clone: that risks leaking local config and
+runtime data.
+
+### PDF / Image / OCR Host-vs-Core boundary
+
+StudyCatch Core v0.1.1 archives **Markdown and YAML only**. It does not
+parse PDFs, run OCR, transcribe audio, or summarize images. Anything that
+requires those capabilities is the **host's** responsibility.
+
+| Input type | Core responsibility | Host responsibility |
+|------------|---------------------|---------------------|
+| Plain text, Markdown notes | Capture verbatim, route to Topic | None |
+| PDF / DOCX / scanned image | Save original to `materials/<topic-id>/originals/` only | Parse, OCR, summarize → hand the resulting Markdown back to Core as a Capture |
+| Voice transcript | None (no audio in v0.1) | Transcribe to text → hand the transcript to Core as a Capture |
+| Photo of a whiteboard | Save original to `attachments/` only | OCR / describe → hand Markdown back as a Capture |
+
+Concretely: when the user pastes a PDF path, the host MUST first produce a
+Markdown capture via its own OCR/parse/summarize pipeline, then call
+`capture add` with the resulting text. Calling `material import` with a
+PDF saves the original but extracts **no text** in v0.1.1 — the
+extraction state is intentionally deferred.
+
 ### WorkBuddy (ZIP import)
 
 - WorkBuddy can import a Skill ZIP that contains `SKILL.md` at its root.
@@ -419,6 +520,23 @@ can be in natural language. Examples the Agent can recognize and route:
   根据我的回答逐步追问、记录反馈并调整难度。
   完成后返回 Interaction ID 和当前状态。
   ```
+
+#### Why the explicit `请使用 StudyCatch` prefix is recommended
+
+When the user is talking through a chat surface (WeChat, IM, email), the
+host may have many Skills loaded at once and may also have its own
+"just write Markdown" instinct. **Lead every StudyCatch-bound request
+with `请使用 StudyCatch`** so:
+
+1. The host routes the request to the StudyCatch CLI rather than
+   free-writing a Markdown file outside the Workspace.
+2. The user gets back a Capture ID, file path, and review state — not a
+   silent text drop that bypasses the Capture lifecycle.
+3. The transcript remains auditable: every archived fragment traces back
+   to a CLI invocation with a verifiable report.
+
+Without the prefix, the host may guess and produce a Markdown file in the
+wrong place, losing the Capture/Material/Digest lifecycle guarantees.
 
 ### Offline boundary (current state)
 

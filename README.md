@@ -39,6 +39,28 @@ StudyCatch 是一个本地优先、Markdown 优先、可组合 Agent Adapter 的
 7. Private learning data must never enter the public repository
 8. Research Search and Wiki Promotion are deferred by default
 
+## Prerequisites
+
+- **Node.js ≥ 20.** StudyCatch is a Node.js ESM CLI and the runtime
+  enforces `MINIMUM_NODE_MAJOR = 20`. Check with `node --version` before
+  installing. Node 18 and earlier are not supported in v0.1.1.
+- **A terminal AI host** (WorkBuddy, Claude Code CLI, Codex, or any other
+  terminal agent that can spawn a subprocess). StudyCatch does not
+  distribute its own host; the Core only exposes the CLI.
+- **Write access to a data root outside this repository.** The data root
+  is where your Topics, Captures, Materials, Digests, and exports live.
+  The repository itself is never a data root.
+
+### Runtime availability
+
+StudyCatch Core runs entirely on your local machine. There is **no cloud
+component, no offline queue, no retry or replay layer** in v0.1.1. The
+host (WorkBuddy, Claude Code CLI, etc.) must be running locally for
+real-time message ingestion. If the host is offline, what can be
+recovered from a chat surface depends on that surface's server-side
+retention (typically hours to a few days). Offline reliability is
+planned for a later phase.
+
 ## Installation for AI hosts
 
 If an AI host (WorkBuddy, Claude Code CLI, Codex, or any other terminal
