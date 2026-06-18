@@ -7,7 +7,7 @@ import { nowISO, requireString, optionalEnum, optionalArray, optionalString as o
 import { StudyCatchError } from '../lib/errors.mjs';
 import { readActiveTopicId } from '../topic/active-topic-state.mjs';
 import { getTopic } from '../topic/topic-runtime.mjs';
-import { validateInputType, applyInputTypeDefaults, buildCaptureBody } from './capture-body.mjs';
+import { validateInputType, applyInputTypeDefaults, buildCaptureBody, validateProducer, applyProducerDefaults, validateProducerCrossFields, PRODUCER_DEFAULTS } from './capture-body.mjs';
 import { atomicCopyFile } from '../lib/atomic-copy.mjs';
 
 const ALLOWED_IMAGE_EXTS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic']);
@@ -30,7 +30,7 @@ const VALID_REVIEW_STATUS = Object.freeze(['not-required', 'needs-review', 'conf
 const VALID_STATUS = Object.freeze(['raw', 'active', 'archived']);
 const VALID_CONTENT_TYPE = Object.freeze(['observation', 'hypothesis', 'question', 'material', 'quote', 'practice', 'reflection', 'idea']);
 const VALID_VISIBILITY = Object.freeze(['private', 'local', 'shareable']);
-const VALID_SOURCE_FIDELITY = Object.freeze(['text-original', 'transcript-only', 'original-preserved', 'extracted-text-only', 'file-original-preserved']);
+const VALID_SOURCE_FIDELITY = Object.freeze(['text-original', 'transcript-only', 'original-preserved', 'extracted-text-only', 'file-original-preserved', 'transformed', 'generated']);
 
 function captureDir(dataRoot, topicId, captureId, { topicsDirName = 'topics' } = {}) {
   const datePart = captureId.slice(4, 12);
@@ -73,12 +73,26 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
 
   const { topicId, routingMethod, routingConfidence } = resolveTopicId(dataRoot, input, { topicsDirName });
 
+  // Validate producer if explicitly provided. applyProducerDefaults below fills
+  // the legacy default for captures written through the CLI without --producer.
+  const explicitProducer = optStr(input, 'producer');
+  if (explicitProducer) {
+    validateProducer(explicitProducer);
+  }
+
+  // Snapshot the caller-declared review_status BEFORE defaults are applied.
+  // We need this to distinguish an explicit `not-required` (which, if later
+  // coerced by an agent-* producer, must emit a CAPTURE_REVIEW_STATUS_COERCED
+  // warning) from a system-defaulted `not-required` (which is silent).
+  const explicitReviewStatus = optStr(input, 'review_status');
+
   let record = {
     capture_id: captureId,
     captured_at: now,
     topic_id: topicId,
     source: optStr(input, 'source') ?? 'desktop',
     input_type: inputType,
+    producer: explicitProducer ?? null,
     routing_method: routingMethod,
     routing_confidence: routingConfidence,
     attachment_refs: optionalArray(input, 'attachment_refs'),
@@ -106,6 +120,31 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
     record.review_status = optionalEnum(input, 'review_status', VALID_REVIEW_STATUS, 'CAPTURE_REVIEW_STATUS_INVALID');
   }
 
+  // Apply producer defaults after input_type defaults so that explicit
+  // producer values are honored, but missing producer gets the legacy default
+  // per input_type. Track whether we defaulted so the CLI can emit a
+  // non-blocking compatibility warning.
+  const producerResult = applyProducerDefaults(record);
+  record = producerResult.record;
+  const producerDefaulted = producerResult.defaulted;
+
+  // Cross-validate producer against source_fidelity and review_status. For
+  // agent-* producers this also overrides review_status 'not-required' to
+  // 'needs-review' so agent-generated content is always flagged for review.
+  record = validateProducerCrossFields(record);
+
+  // Detect explicit-input coercion: caller passed `review_status: not-required`,
+  // producer is agent-*, and the cross-validator changed it to `needs-review`.
+  // When this happens we surface CAPTURE_REVIEW_STATUS_COERCED so the override
+  // is observable. System-defaulted `not-required` (caller did not pass it)
+  // never triggers this warning.
+  const isAgentProducer = record.producer === 'agent-faithful'
+    || record.producer === 'agent-derived'
+    || record.producer === 'agent-original';
+  const reviewStatusCoerced = isAgentProducer
+    && explicitReviewStatus === 'not-required'
+    && record.review_status === 'needs-review';
+
   const dir = captureDir(dataRoot, topicId, captureId, { topicsDirName });
   mkdirSync(dir, { recursive: true });
 
@@ -113,7 +152,35 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
   const body = buildCaptureBody(content, record.original_extracted_text);
   writeCanonicalMarkdown(filePath, record, body, { allowedRoot: allowedRoot ?? dataRoot, errorCode: 'CAPTURE_WRITE_ERROR' });
 
+  record.__producer_defaulted = producerDefaulted;
+  record.__review_status_coerced = reviewStatusCoerced;
   return record;
+}
+
+// Build the non-blocking warnings array for a `capture add` result. Exported
+// so tests can verify the array structure (including the case where both
+// warnings apply) without invoking the full CLI subprocess.
+export function buildCaptureAddWarnings({ producerDefaulted, reviewStatusCoerced, producer } = {}) {
+  const warnings = [];
+  if (producerDefaulted) {
+    warnings.push({
+      code: 'CAPTURE_PRODUCER_DEFAULTED',
+      message: 'producer was not specified; defaulting based on input_type. Hosts that route AI-generated content must pass --producer explicitly to preserve provenance.'
+    });
+  }
+  if (reviewStatusCoerced) {
+    warnings.push({
+      code: 'CAPTURE_REVIEW_STATUS_COERCED',
+      message: 'review_status "not-required" was overridden to "needs-review" because AI-produced content requires review.',
+      details: {
+        original: 'not-required',
+        final: 'needs-review',
+        producer: producer ?? null,
+        reason: 'AI-produced content requires review'
+      }
+    });
+  }
+  return warnings;
 }
 
 function resolveSourceFilePath(input) {
@@ -240,6 +307,7 @@ export function projectImportReport(capture) {
     capture_id: capture.capture_id,
     topic_id: capture.topic_id,
     input_type: capture.input_type,
+    producer: resolveLegacyProducer(capture),
     review_status: capture.review_status,
     source_fidelity: capture.source_fidelity,
     attachment_refs: capture.attachment_refs,
@@ -249,6 +317,14 @@ export function projectImportReport(capture) {
     content_type: capture.content_type,
     visibility: capture.visibility
   };
+}
+
+// Legacy captures written before v0.1.1 do not carry the producer field. When
+// surfacing them in-memory we resolve a default so downstream consumers always
+// see a non-null producer. We never rewrite the on-disk record.
+function resolveLegacyProducer(capture) {
+  if (capture.producer) return capture.producer;
+  return PRODUCER_DEFAULTS[capture.input_type] ?? 'user';
 }
 
 export function projectCorrectionReport(statusLabel, correction, capture) {
@@ -369,11 +445,16 @@ function collectCapturesRecursive(dir) {
     } else if (entry.name.endsWith('.md')) {
       try {
         const { frontmatter } = readCanonicalMarkdown(join(dir, entry.name));
-        captures.push(frontmatter);
+        captures.push(withLegacyProducer(frontmatter));
       } catch {}
     }
   }
   return captures;
+}
+
+function withLegacyProducer(frontmatter) {
+  if (frontmatter.producer) return frontmatter;
+  return { ...frontmatter, producer: resolveLegacyProducer(frontmatter) };
 }
 
 export function getCapture(dataRoot, captureId, { topicsDirName = 'topics' } = {}) {
@@ -382,7 +463,7 @@ export function getCapture(dataRoot, captureId, { topicsDirName = 'topics' } = {
     throw new StudyCatchError('CAPTURE_NOT_FOUND', `Capture not found: ${captureId}`, {});
   }
   const { frontmatter } = readCanonicalMarkdown(found);
-  return frontmatter;
+  return withLegacyProducer(frontmatter);
 }
 
 export function findCaptureFile(dataRoot, captureId, { topicsDirName = 'topics' } = {}) {
@@ -452,7 +533,7 @@ export function listPendingReview(arg1, arg2, arg3) {
   };
 }
 
-const PENDING_REVIEW_SAFE_FIELDS = Object.freeze(['capture_id', 'topic_id', 'input_type', 'review_status', 'captured_at', 'source_fidelity']);
+const PENDING_REVIEW_SAFE_FIELDS = Object.freeze(['capture_id', 'topic_id', 'input_type', 'producer', 'review_status', 'captured_at', 'source_fidelity']);
 
 export function projectCaptureSafeSummary(capture) {
   const safe = {};

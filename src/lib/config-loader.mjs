@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { CONFIG_FILE_NAME, SUPPORTED_ADAPTER_KEYS } from './constants.mjs';
 import { StudyCatchError } from './errors.mjs';
 import { expandHome, normalizeAbsolutePath, assertPathOutside, assertWritableDirectory } from './paths.mjs';
@@ -82,7 +82,12 @@ export function loadConfig({ explicitConfigPath, env = process.env, cwd = proces
   validateConfig(config);
 
   const dataRootRaw = config.workspace.data_root;
-  const dataRoot = normalizeAbsolutePath(dataRootRaw, { cwd });
+  // Relative data_root resolves against the config file's directory, not
+  // process.cwd(). This keeps the data root stable when the same config is
+  // invoked from different working directories (e.g. a Host AI running in a
+  // scratch CWD vs. the repo root). Absolute paths and ~ expansion still work.
+  const configDir = dirname(configPath);
+  const dataRoot = normalizeAbsolutePath(dataRootRaw, { cwd: configDir });
 
   assertWritableDirectory(dataRoot, {
     missing: 'DATA_ROOT_NOT_FOUND',

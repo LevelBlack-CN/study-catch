@@ -184,7 +184,10 @@ NOT silently guess paths or auto-write Workspace files:
    `DATA_ROOT_NOT_FOUND` or `DATA_ROOT_NOT_WRITABLE`, do NOT fall back to
    `/tmp` automatically — go back to step 5 with a clearer explanation.
 7. **On confirmation, create the Workspace** by writing the local config and
-   running `studycatch init --config <path>`.
+   running `studycatch init --config <path>`. The `workspace.data_root`
+   written into the config SHOULD be an absolute path (or a path relative to
+   the config file). FIRST_RUN MUST NOT write a `data_root` that is silently
+   relative to whatever CWD a future invocation happens to be in.
 8. **Synthetic verification round.** Run, in order:
    - `studycatch doctor --config <path>`
    - `studycatch topic create --title "FIRST_RUN Smoke" --topic-id first-run-smoke`
@@ -194,6 +197,35 @@ NOT silently guess paths or auto-write Workspace files:
 9. **Return to the user:** config path, data root, the synthetic Capture ID,
    the absolute path of the produced file, and the natural-language next
    steps.
+
+### Config-relative path resolution (v0.1.1)
+
+The `workspace.data_root` field in a config file is resolved against the
+**config file's directory**, not against `process.cwd()` of whatever process
+happens to invoke the CLI. This guarantees that two Host AIs running the
+same `--config` from different working directories land on the same data
+root.
+
+Behavior:
+
+```text
+- Absolute paths:              used as-is (after ~ expansion)
+- Paths starting with ~:       expanded against the home directory
+- Relative paths:              resolved against dirname(<config-path>),
+                               NOT against process.cwd()
+```
+
+Implication for Host AIs:
+
+```text
+- If you relocate a config file, also relocate (or rewrite) the data root
+  it points at, or update the relative path accordingly.
+- FIRST_RUN SHOULD write an absolute data_root so the config remains
+  location-independent across relocations.
+- Existing v0.1.0 configs with a relative data_root are interpreted
+  identically as long as they live next to the data root they reference —
+  which was the implicit v0.1.0 contract.
+```
 
 ### `/tmp` rule
 
@@ -322,6 +354,77 @@ Transition contract:
 - The JSON file must use `\n` for newlines inside string values.
 - v0.1.1 does not implement `--stdin`; this is documented as a future
   enhancement and is not part of this stabilization round.
+
+### Content provenance and natural-language authorization (v0.1.1)
+
+StudyCatch Core cannot detect whether a body was authored by a human or by an
+AI. The `producer` field on a Capture is a **Host declaration**, not a Core
+inference. Host AIs are responsible for the truthfulness of the producer
+claim.
+
+Producer values (see `src/capture/capture-body.mjs`):
+
+```text
+user              — content written or transcribed by the human user
+agent-faithful    — Host AI rewrite traceable to a specific source
+agent-derived     — Host AI synthesis across multiple sources
+agent-original    — Host AI original content not tied to a source
+external-extracted — text extracted from a user-declared external source
+                    (handwritten photo, scan, third-party note export)
+```
+
+`source_fidelity` is extended in v0.1.1 with two new values:
+
+```text
+transformed — paired with producer: agent-faithful
+generated   — paired with producer: agent-derived or agent-original
+```
+
+Cross-validation rules enforced at `capture add`:
+
+```text
+producer: agent-faithful  → source_fidelity MUST be transformed
+producer: agent-derived   → source_fidelity MUST be generated
+producer: agent-original  → source_fidelity MUST be generated
+producer: agent-*         → review_status MUST NOT default to not-required;
+                            the runtime coerces it to needs-review.
+```
+
+When `producer` is omitted on a new capture, Core falls back to the
+input_type default (text → user, voice → user, handwritten-photo →
+external-extracted) and emits a non-blocking
+`CAPTURE_PRODUCER_DEFAULTED` warning in the report. Host AIs routing
+AI-generated content MUST pass `--producer` explicitly.
+
+#### Natural-language authorization
+
+```text
+"I want to learn X."        → topic create ONLY
+"Teach me X."               → topic create ONLY (do NOT auto-capture)
+
+"Add a note: <exact words>" → capture add --producer user
+                              (default source_fidelity text-original)
+
+"记一下：<逐字内容>"          → capture add --producer user
+
+"Please faithfully rewrite my note about X."
+                            → capture add --producer agent-faithful
+                              --source-fidelity transformed
+                              --review-status needs-review
+
+"Summarize my notes from today."
+                            → digest generate --profile daily-capture
+                              (if persisting the summary back: producer agent-derived,
+                               source_fidelity generated, review_status needs-review)
+
+"I had an idea, draft something for me."
+                            → capture add --producer agent-original
+                              --source-fidelity generated
+                              --review-status needs-review
+```
+
+StudyCatch Core has no knowledge of Claw, WeChat, Feishu, or any specific
+upstream channel. Producer classification is the Host's responsibility.
 
 ## Typical flows
 

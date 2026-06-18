@@ -9,6 +9,27 @@ const INPUT_TYPE_DEFAULTS = Object.freeze({
   'handwritten-photo': { review_status: 'needs-review', source_fidelity: 'original-preserved' }
 });
 
+const VALID_PRODUCER = Object.freeze([
+  'user',
+  'agent-faithful',
+  'agent-derived',
+  'agent-original',
+  'external-extracted'
+]);
+
+const PRODUCER_DEFAULTS = Object.freeze({
+  text: 'user',
+  voice: 'user',
+  'handwritten-photo': 'external-extracted'
+});
+
+// Allowed source_fidelity per producer. Keys not listed may use any existing fidelity value.
+const PRODUCER_FIDELITY_CONSTRAINT = Object.freeze({
+  'agent-faithful': ['transformed'],
+  'agent-derived': ['generated'],
+  'agent-original': ['generated']
+});
+
 export function validateInputType(inputType) {
   if (!inputType) {
     throw new StudyCatchError('CAPTURE_INPUT_TYPE_REQUIRED', 'input_type is required.', {});
@@ -20,6 +41,57 @@ export function validateInputType(inputType) {
     throw new StudyCatchError('CAPTURE_INPUT_TYPE_INVALID', `input_type must be one of: ${VALID_INPUT_TYPES.join(', ')}. Got: "${inputType}".`, {});
   }
   return inputType;
+}
+
+export function validateProducer(producer) {
+  if (!producer) {
+    throw new StudyCatchError('CAPTURE_PRODUCER_REQUIRED', 'producer is required for new captures.', {});
+  }
+  if (!VALID_PRODUCER.includes(producer)) {
+    throw new StudyCatchError('CAPTURE_PRODUCER_INVALID', `producer must be one of: ${VALID_PRODUCER.join(', ')}. Got: "${producer}".`, { producer });
+  }
+  return producer;
+}
+
+export function applyProducerDefaults(record) {
+  if (record.producer) {
+    return { record, defaulted: false };
+  }
+  const producer = PRODUCER_DEFAULTS[record.input_type];
+  if (!producer) {
+    return { record, defaulted: false };
+  }
+  return { record: { ...record, producer }, defaulted: true };
+}
+
+// Cross-validate producer against source_fidelity and review_status.
+// Returns the (possibly adjusted) record. Throws on hard mismatches.
+// For agent-* producers with review_status === 'not-required', the record is
+// auto-adjusted to review_status === 'needs-review' to enforce the rule that
+// agent-generated content must always be reviewed. This is silent unless the
+// caller explicitly inspects the diff.
+export function validateProducerCrossFields(record) {
+  const producer = record.producer;
+  if (!producer) return record;
+
+  const isAgentProducer = producer === 'agent-faithful'
+    || producer === 'agent-derived'
+    || producer === 'agent-original';
+
+  if (isAgentProducer) {
+    const allowed = PRODUCER_FIDELITY_CONSTRAINT[producer];
+    if (record.source_fidelity && !allowed.includes(record.source_fidelity)) {
+      throw new StudyCatchError(
+        'CAPTURE_PRODUCER_FIDELITY_MISMATCH',
+        `producer "${producer}" requires source_fidelity to be one of: ${allowed.join(', ')}. Got: "${record.source_fidelity}".`,
+        { producer, source_fidelity: record.source_fidelity, allowed }
+      );
+    }
+    if (record.review_status === 'not-required') {
+      return { ...record, review_status: 'needs-review' };
+    }
+  }
+  return record;
 }
 
 export function applyInputTypeDefaults(record) {
@@ -78,4 +150,4 @@ export function getEffectiveCaptureText(frontmatter) {
   return frontmatter.content ?? '';
 }
 
-export { VALID_INPUT_TYPES, RESERVED_INPUT_TYPES };
+export { VALID_INPUT_TYPES, RESERVED_INPUT_TYPES, VALID_PRODUCER, PRODUCER_DEFAULTS, PRODUCER_FIDELITY_CONSTRAINT };

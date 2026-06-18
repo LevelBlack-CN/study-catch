@@ -165,18 +165,66 @@ cross-topic-links
 
 ## 5. Agent Intent Mapping
 
-Examples:
+StudyCatch Core only persists what the Host AI declares. It does NOT detect
+whether text was written by a human or by an AI. When the Host routes
+AI-generated content into a capture, it MUST pass `--producer` explicitly.
+
+### 5.1 Topic intent
 
 ```text
-"I want to learn urban tree observation."
-  → topic create
+"I want to learn X."        → topic create ONLY
+"Teach me X."               → topic create ONLY (Host must NOT auto-capture)
+"Let's start studying X."   → topic create ONLY
+"Switch to X."              → topic switch
+"Use X as the active topic." → topic switch
+```
 
-"Switch to urban tree observation."
-  → topic switch
+`topic create` does NOT create a capture. The Host must wait for the topic to
+exist before issuing `capture add`.
 
-"Add a note: tree shade changes perceived comfort."
+### 5.2 Capture intent — natural language authorization
+
+```text
+"Add a note: <exact words>."
   → capture add
+  → input_type: text
+  → producer: user
+  → source_fidelity: text-original (default)
 
+"记一下：<逐字内容>。"
+  → capture add
+  → input_type: text
+  → producer: user
+  → source_fidelity: text-original (default)
+
+"Teach me X."               → NOT authorized to capture (Host must NOT auto-write)
+
+"Please faithfully rewrite my note about X."
+  → capture add
+  → input_type: text
+  → producer: agent-faithful
+  → source_fidelity: transformed   (REQUIRED, not default)
+  → review_status: needs-review    (REQUIRED, not default)
+
+"Summarize my notes from today." (the digest call, not a capture)
+  → digest generate --profile daily-capture
+  → If the Host wants to persist the summary back as a capture:
+    → capture add
+    → producer: agent-derived
+    → source_fidelity: generated   (REQUIRED)
+    → review_status: needs-review  (REQUIRED)
+
+"I had an idea about X, draft something for me."
+  → capture add
+  → input_type: text
+  → producer: agent-original
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+```
+
+### 5.3 Handwritten photo intent
+
+```text
 "Import this handwritten photo."
   → capture import
   → canonical draft: source_file_path + original_extracted_text (content no longer required)
@@ -184,7 +232,12 @@ Examples:
   → success report: reduced safe summary (no OCR text, no paths)
   → temporary positional: importHandwrittenPhoto(dataRoot, workspacePaths, draft, now)
   → missing payload: CAPTURE_IMPORT_DRAFT_REQUIRED
+  → producer: external-extracted (set by import path)
+```
 
+### 5.4 Correction and digest intent
+
+```text
 "Correct the latest handwritten note: ..."
   → capture correct
 
@@ -193,12 +246,29 @@ Examples:
 
 "Summarize today."
   → digest generate --profile daily-capture
+  → Note: the digest itself is generated content. If the Host persists the
+    digest output as a new capture, it MUST use producer: agent-derived.
 
 "Give me the next actions."
   → digest generate --profile action-list
 
 "Suggest tags for the latest note."
   → tag suggest
+```
+
+### 5.5 Cross-cutting rules
+
+```text
+- Core cannot infer the true author of body text. The `producer` field is a
+  Host declaration, not a Core inference.
+- If producer is omitted, Core falls back to the input_type default
+  (text → user, voice → user, handwritten-photo → external-extracted) and
+  emits a non-blocking CAPTURE_PRODUCER_DEFAULTED warning.
+- Host AIs MUST pass --producer explicitly when routing AI-generated content
+  (agent-faithful / agent-derived / agent-original). Omitting it is treated
+  as a user capture and will lose provenance.
+- Core has no knowledge of Claw, WeChat, Feishu, or any specific upstream
+  channel. Producer classification is the Host's responsibility.
 ```
 
 ## 7. Material Intent Mapping

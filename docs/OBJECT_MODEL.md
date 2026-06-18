@@ -44,6 +44,7 @@ captured_at
 topic_id
 source
 input_type
+producer
 routing_method
 routing_confidence
 attachment_refs
@@ -81,6 +82,13 @@ input_type:
   file
   markdown-import
 
+producer:
+  user
+  agent-faithful
+  agent-derived
+  agent-original
+  external-extracted
+
 routing_method:
   explicit-topic
   active-topic
@@ -99,6 +107,8 @@ source_fidelity:
   original-preserved
   extracted-text-only
   file-original-preserved
+  transformed
+  generated
 
 review_status:
   not-required
@@ -128,6 +138,53 @@ visibility:
   shareable
 ```
 
+Producer semantics (v0.1.1):
+
+```text
+user              — content written or transcribed by the human user
+agent-faithful    — Host AI generated a faithful rewrite that can be traced
+                    back to a specific source; source_fidelity MUST be `transformed`
+agent-derived     — Host AI synthesized content from multiple sources;
+                    source_fidelity MUST be `generated`
+agent-original    — Host AI generated original content not tied to a
+                    specific source; source_fidelity MUST be `generated`
+external-extracted — text extracted from an external source declared by the
+                    user (handwritten photo, scanned document, third-party
+                    note export)
+```
+
+Cross-validation rules:
+
+```text
+1.  producer: user (text)        — source_fidelity defaults to text-original
+2.  producer: agent-faithful     — source_fidelity MUST be `transformed`
+                                   review_status MUST NOT default to not-required
+3.  producer: agent-derived      — source_fidelity MUST be `generated`
+                                   review_status MUST NOT default to not-required
+4.  producer: agent-original     — source_fidelity MUST be `generated`
+                                   review_status MUST NOT default to not-required
+5.  producer: external-extracted — source_fidelity defaults to
+                                   extracted-text-only or original-preserved
+6.  When producer is any of {agent-faithful, agent-derived, agent-original}
+    and review_status is not explicitly set, the runtime coerces it to
+    `needs-review` so agent-generated content is always flagged for review.
+```
+
+Compatibility (v0.1.0 → v0.1.1):
+
+```text
+- Captures written by v0.1.0 do NOT carry the producer field on disk.
+- When the runtime loads them (getCapture / listCaptures / pending-review),
+  the producer is resolved in-memory to the input_type default
+  (text → user, voice → user, handwritten-photo → external-extracted).
+- The on-disk record is never rewritten.
+- New captures written via the CLI without an explicit --producer flag
+  still succeed, but the runtime emits a non-blocking
+  CAPTURE_PRODUCER_DEFAULTED warning in the report so Host AIs can detect
+  the missing provenance signal and re-issue with --producer.
+- Host AIs MUST pass --producer explicitly when routing AI-generated content.
+```
+
 Rules:
 
 1. `text` defaults to `text-original`.
@@ -139,6 +196,10 @@ Rules:
    * or `review_status: corrected`
 6. Original extracted text must never be silently overwritten.
 7. `digest_refs` records which Digest objects consumed the Capture.
+8. The runtime cannot detect whether a body was authored by a human or an
+   AI; it only validates the `producer`/`source_fidelity`/`review_status`
+   combination that the Host declares. Host AIs are responsible for the
+   truthfulness of the producer claim.
 
 ## 3. CorrectionRecord
 

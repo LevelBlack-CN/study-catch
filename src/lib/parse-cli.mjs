@@ -81,7 +81,7 @@ export function parseCliArgs(argv) {
       throw new StudyCatchError('UNKNOWN_SUBCOMMAND', `Unknown capture subcommand: "${subcommand}". Valid: ${CAPTURE_SUBCOMMANDS.join(', ')}.`, {});
     }
     const positionalArgs = positionals.slice(2);
-    return { command: 'capture', help: false, version: false, configPath, outPath: undefined, inputPath, subcommand, positionalArgs, flags: parseExtraFlags(argv, ['--input-type', '--topic-id', '--content', '--corrected-text', '--notes', '--source', '--photo-path', '--input']) };
+    return { command: 'capture', help: false, version: false, configPath, outPath: undefined, inputPath, subcommand, positionalArgs, flags: parseExtraFlags(argv, ['--input-type', '--topic-id', '--content', '--corrected-text', '--notes', '--source', '--photo-path', '--producer', '--source-fidelity', '--review-status', '--input']) };
   }
 
   if (command === 'material') {
