@@ -237,6 +237,18 @@ NOT authorization to persist a capture.
     e.g. ["capture:cap-20260619-001-ab12","material:mat-20260619-001-cd34"]
 
 "I had an idea about X, draft something for me."
+  → display draft in chat (NO capture)
+  → ask the user "Save it?" / "保存?"
+
+(user reply: "Save it." / "保存")
+  → capture add
+  → input_type: text
+  → producer: agent-original
+  → write-authorization: explicit-user-confirmation (REQUIRED)
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+
+"Draft and save something for me."
   → capture add
   → input_type: text
   → producer: agent-original
