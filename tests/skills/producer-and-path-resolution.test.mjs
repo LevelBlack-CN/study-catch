@@ -284,7 +284,8 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           topic_id: '_unrouted',
           content: 'faithful rewrite',
           producer: 'agent-faithful',
-          source_fidelity: 'transformed'
+          source_fidelity: 'transformed',
+          write_authorization: 'direct-user-request'
           // review_status intentionally omitted
         });
         assert.equal(capture.producer, 'agent-faithful');
@@ -499,6 +500,7 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           '--content', 'faithful rewrite',
           '--producer', 'agent-faithful',
           '--source-fidelity', 'transformed',
+          '--write-authorization', 'direct-user-request',
           '--review-status', 'needs-review']);
         assert.equal(captureR.exitCode, 0);
         const report = JSON.parse(captureR.stdout);
@@ -506,9 +508,12 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
         assert.equal(report.data.capture.producer, 'agent-faithful');
         assert.equal(report.data.capture.source_fidelity, 'transformed');
         assert.equal(report.data.capture.review_status, 'needs-review');
+        assert.equal(report.data.capture.write_authorization, 'direct-user-request');
         // No defaulted warning when --producer is explicit.
         const defaulted = (report.warnings || []).find(w => w.code === 'CAPTURE_PRODUCER_DEFAULTED');
         assert.equal(defaulted, undefined);
+        const authDefaulted = (report.warnings || []).find(w => w.code === 'CAPTURE_WRITE_AUTHORIZATION_DEFAULTED');
+        assert.equal(authDefaulted, undefined);
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
@@ -686,6 +691,8 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           content: 'derived content',
           producer: 'agent-derived',
           source_fidelity: 'generated',
+          write_authorization: 'direct-user-request',
+          derived_from_refs: ['capture:cap-20260619-001-aaaa'],
           review_status: 'not-required'
         });
         assert.equal(capture.producer, 'agent-derived');
@@ -712,6 +719,7 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           content: 'faithful rewrite',
           producer: 'agent-faithful',
           source_fidelity: 'transformed',
+          write_authorization: 'direct-user-request',
           review_status: 'not-required'
         });
         assert.equal(capture.review_status, 'needs-review');
@@ -732,6 +740,7 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           content: 'original idea',
           producer: 'agent-original',
           source_fidelity: 'generated',
+          write_authorization: 'direct-user-request',
           review_status: 'not-required'
         });
         assert.equal(capture.review_status, 'needs-review');
@@ -751,7 +760,8 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           topic_id: '_unrouted',
           content: 'no review_status provided',
           producer: 'agent-faithful',
-          source_fidelity: 'transformed'
+          source_fidelity: 'transformed',
+          write_authorization: 'direct-user-request'
         });
         assert.equal(capture.review_status, 'needs-review',
           'agent-* still routes through review by default');
@@ -801,14 +811,34 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
       return { configPath, captureR: runCli(args) };
     }
 
+    function setupAndCaptureInput(tmp, inputPayload) {
+      const dataRoot = join(tmp, 'StudyCatchData');
+      mkdirSync(dataRoot, { recursive: true });
+      const configPath = writeConfig(tmp, dataRoot);
+      const initR = runCli(['init', '--config', configPath]);
+      if (initR.exitCode !== 0) throw new Error(`init failed: ${initR.stderr}`);
+      const topicR = runCli(['topic', 'create', '--config', configPath,
+        '--title', 'Coercion', '--topic-id', 'coercion']);
+      if (topicR.exitCode !== 0) throw new Error(`topic create failed: ${topicR.stderr}`);
+      const inputPath = join(tmp, 'input.json');
+      writeFileSync(inputPath, JSON.stringify(inputPayload), 'utf8');
+      const args = ['capture', 'add', '--config', configPath, '--input', inputPath];
+      return { configPath, captureR: runCli(args) };
+    }
+
     it('CLI emits CAPTURE_REVIEW_STATUS_COERCED for agent-derived + explicit not-required', () => {
       const tmp = makeTempRoot();
       try {
-        const { captureR } = setupAndCapture(tmp, [
-          '--producer', 'agent-derived',
-          '--source-fidelity', 'generated',
-          '--review-status', 'not-required'
-        ]);
+        const { captureR } = setupAndCaptureInput(tmp, {
+          input_type: 'text',
+          topic_id: 'coercion',
+          content: 'derived via input json',
+          producer: 'agent-derived',
+          source_fidelity: 'generated',
+          write_authorization: 'direct-user-request',
+          derived_from_refs: ['capture:cap-20260619-001-aaaa'],
+          review_status: 'not-required'
+        });
         assert.equal(captureR.exitCode, 0, `expected ok, got stderr=${captureR.stderr}`);
         const report = JSON.parse(captureR.stdout);
         assert.equal(report.ok, true);
@@ -824,6 +854,7 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
         // No internal flags leak.
         assert.equal(report.data.capture.__review_status_coerced, undefined);
         assert.equal(report.data.capture.__producer_defaulted, undefined);
+        assert.equal(report.data.capture.__write_auth_defaulted, undefined);
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
@@ -834,7 +865,8 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
       try {
         const { captureR } = setupAndCapture(tmp, [
           '--producer', 'agent-faithful',
-          '--source-fidelity', 'transformed'
+          '--source-fidelity', 'transformed',
+          '--write-authorization', 'direct-user-request'
         ]);
         assert.equal(captureR.exitCode, 0);
         const report = JSON.parse(captureR.stdout);
@@ -891,6 +923,8 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           content: 'derived',
           producer: 'agent-derived',
           source_fidelity: 'generated',
+          write_authorization: 'direct-user-request',
+          derived_from_refs: ['capture:cap-20260619-001-aaaa'],
           review_status: 'not-required'
         });
         const filePath = join(dataRoot, '_unrouted', 'captures', `${capture.capture_id}.md`);
@@ -902,6 +936,8 @@ describe('PRODUCER-AND-PATH-RESOLUTION v0.1.1', () => {
           '__review_status_coerced must not leak onto disk');
         assert.ok(!/__producer_defaulted/.test(onDisk),
           '__producer_defaulted must not leak onto disk');
+        assert.ok(!/__write_auth_defaulted/.test(onDisk),
+          '__write_auth_defaulted must not leak onto disk');
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }

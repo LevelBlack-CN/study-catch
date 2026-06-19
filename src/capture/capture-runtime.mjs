@@ -7,7 +7,7 @@ import { nowISO, requireString, optionalEnum, optionalArray, optionalString as o
 import { StudyCatchError } from '../lib/errors.mjs';
 import { readActiveTopicId } from '../topic/active-topic-state.mjs';
 import { getTopic } from '../topic/topic-runtime.mjs';
-import { validateInputType, applyInputTypeDefaults, buildCaptureBody, validateProducer, applyProducerDefaults, validateProducerCrossFields, PRODUCER_DEFAULTS } from './capture-body.mjs';
+import { validateInputType, applyInputTypeDefaults, buildCaptureBody, validateProducer, applyProducerDefaults, validateProducerCrossFields, applyWriteAuthorizationDefaults, validateWriteAuthorizationCrossFields, validateDerivedFromRefs, PRODUCER_DEFAULTS } from './capture-body.mjs';
 import { atomicCopyFile } from '../lib/atomic-copy.mjs';
 
 const ALLOWED_IMAGE_EXTS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic']);
@@ -85,6 +85,7 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
   // coerced by an agent-* producer, must emit a CAPTURE_REVIEW_STATUS_COERCED
   // warning) from a system-defaulted `not-required` (which is silent).
   const explicitReviewStatus = optStr(input, 'review_status');
+  const explicitWriteAuthorization = optStr(input, 'write_authorization');
 
   let record = {
     capture_id: captureId,
@@ -98,6 +99,8 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
     attachment_refs: optionalArray(input, 'attachment_refs'),
     source_fidelity: optStr(input, 'source_fidelity'),
     review_status: optStr(input, 'review_status'),
+    write_authorization: explicitWriteAuthorization,
+    derived_from_refs: optionalArray(input, 'derived_from_refs'),
     status: 'raw',
     content,
     original_extracted_text: optStr(input, 'original_extracted_text'),
@@ -145,6 +148,25 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
     && explicitReviewStatus === 'not-required'
     && record.review_status === 'needs-review';
 
+  // Apply write_authorization defaults: user / external-extracted producers
+  // receive a `direct-user-request` default; agent-* producers receive no
+  // default so cross-validation can raise CAPTURE_WRITE_AUTHORIZATION_REQUIRED.
+  const writeAuthResult = applyWriteAuthorizationDefaults(record);
+  record = writeAuthResult.record;
+  const writeAuthDefaulted = writeAuthResult.defaulted;
+
+  // Validate derived_from_refs shape (if provided) BEFORE the cross-field
+  // authorization check, so malformed refs surface a hard error early and we
+  // never create a Capture file or consume a Capture ID for invalid input.
+  if (record.derived_from_refs !== undefined && record.derived_from_refs !== null) {
+    validateDerivedFromRefs(record.derived_from_refs);
+  }
+
+  // Cross-validate write_authorization against producer. Throws hard errors
+  // (CAPTURE_WRITE_AUTHORIZATION_REQUIRED / CAPTURE_AGENT_DERIVED_REQUIRES_SOURCE_REFS)
+  // BEFORE any filesystem mutation, guaranteeing no partial files or wasted IDs.
+  record = validateWriteAuthorizationCrossFields(record);
+
   const dir = captureDir(dataRoot, topicId, captureId, { topicsDirName });
   mkdirSync(dir, { recursive: true });
 
@@ -154,18 +176,29 @@ export function addCapture(dataRoot, input, { topicsDirName = 'topics', allowedR
 
   record.__producer_defaulted = producerDefaulted;
   record.__review_status_coerced = reviewStatusCoerced;
+  record.__write_auth_defaulted = writeAuthDefaulted;
   return record;
 }
 
 // Build the non-blocking warnings array for a `capture add` result. Exported
-// so tests can verify the array structure (including the case where both
+// so tests can verify the array structure (including the case where multiple
 // warnings apply) without invoking the full CLI subprocess.
-export function buildCaptureAddWarnings({ producerDefaulted, reviewStatusCoerced, producer } = {}) {
+export function buildCaptureAddWarnings({ producerDefaulted, reviewStatusCoerced, writeAuthDefaulted, producer, writeAuthorization } = {}) {
   const warnings = [];
   if (producerDefaulted) {
     warnings.push({
       code: 'CAPTURE_PRODUCER_DEFAULTED',
       message: 'producer was not specified; defaulting based on input_type. Hosts that route AI-generated content must pass --producer explicitly to preserve provenance.'
+    });
+  }
+  if (writeAuthDefaulted) {
+    warnings.push({
+      code: 'CAPTURE_WRITE_AUTHORIZATION_DEFAULTED',
+      message: 'write_authorization was not specified; defaulting to "direct-user-request". Hosts that route user-initiated natural-language requests should still pass --write-authorization explicitly so that the capture record carries an explicit provenance signal.',
+      details: {
+        defaulted_to: 'direct-user-request',
+        producer: producer ?? null
+      }
     });
   }
   if (reviewStatusCoerced) {
@@ -308,6 +341,7 @@ export function projectImportReport(capture) {
     topic_id: capture.topic_id,
     input_type: capture.input_type,
     producer: resolveLegacyProducer(capture),
+    write_authorization: resolveLegacyWriteAuthorization(capture),
     review_status: capture.review_status,
     source_fidelity: capture.source_fidelity,
     attachment_refs: capture.attachment_refs,
@@ -325,6 +359,12 @@ export function projectImportReport(capture) {
 function resolveLegacyProducer(capture) {
   if (capture.producer) return capture.producer;
   return PRODUCER_DEFAULTS[capture.input_type] ?? 'user';
+}
+
+// Legacy captures written before v0.1.1 do not carry write_authorization.
+// Surface them as `legacy-unspecified` in-memory only; never persist.
+function resolveLegacyWriteAuthorization(capture) {
+  return capture.write_authorization ?? 'legacy-unspecified';
 }
 
 export function projectCorrectionReport(statusLabel, correction, capture) {
@@ -445,7 +485,7 @@ function collectCapturesRecursive(dir) {
     } else if (entry.name.endsWith('.md')) {
       try {
         const { frontmatter } = readCanonicalMarkdown(join(dir, entry.name));
-        captures.push(withLegacyProducer(frontmatter));
+        captures.push(applyLegacyReadDefaults(frontmatter));
       } catch {}
     }
   }
@@ -457,13 +497,27 @@ function withLegacyProducer(frontmatter) {
   return { ...frontmatter, producer: resolveLegacyProducer(frontmatter) };
 }
 
+// Legacy captures written before v0.1.1 do not carry write_authorization. We
+// surface them in-memory with write_authorization: legacy-unspecified so
+// consumers always see a non-null value. We NEVER persist this default on disk
+// and NEVER accept `legacy-unspecified` for new writes (the strict
+// validateWriteAuthorization rejects it without allowLegacy: true).
+function withLegacyWriteAuthorization(frontmatter) {
+  if (frontmatter.write_authorization) return frontmatter;
+  return { ...frontmatter, write_authorization: 'legacy-unspecified' };
+}
+
+function applyLegacyReadDefaults(frontmatter) {
+  return withLegacyWriteAuthorization(withLegacyProducer(frontmatter));
+}
+
 export function getCapture(dataRoot, captureId, { topicsDirName = 'topics' } = {}) {
   const found = findCaptureFile(dataRoot, captureId, { topicsDirName });
   if (!found) {
     throw new StudyCatchError('CAPTURE_NOT_FOUND', `Capture not found: ${captureId}`, {});
   }
   const { frontmatter } = readCanonicalMarkdown(found);
-  return withLegacyProducer(frontmatter);
+  return applyLegacyReadDefaults(frontmatter);
 }
 
 export function findCaptureFile(dataRoot, captureId, { topicsDirName = 'topics' } = {}) {
@@ -533,7 +587,7 @@ export function listPendingReview(arg1, arg2, arg3) {
   };
 }
 
-const PENDING_REVIEW_SAFE_FIELDS = Object.freeze(['capture_id', 'topic_id', 'input_type', 'producer', 'review_status', 'captured_at', 'source_fidelity']);
+const PENDING_REVIEW_SAFE_FIELDS = Object.freeze(['capture_id', 'topic_id', 'input_type', 'producer', 'write_authorization', 'review_status', 'captured_at', 'source_fidelity']);
 
 export function projectCaptureSafeSummary(capture) {
   const safe = {};

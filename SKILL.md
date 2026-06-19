@@ -360,7 +360,9 @@ Transition contract:
 StudyCatch Core cannot detect whether a body was authored by a human or by an
 AI. The `producer` field on a Capture is a **Host declaration**, not a Core
 inference. Host AIs are responsible for the truthfulness of the producer
-claim.
+claim. The `write_authorization` field is an **explicit Host statement** of
+what user action authorized the write; agent-* producers MUST carry an
+explicit value.
 
 Producer values (see `src/capture/capture-body.mjs`):
 
@@ -371,6 +373,16 @@ agent-derived     — Host AI synthesis across multiple sources
 agent-original    — Host AI original content not tied to a source
 external-extracted — text extracted from a user-declared external source
                     (handwritten photo, scan, third-party note export)
+```
+
+`write_authorization` values (see `src/capture/capture-body.mjs`):
+
+```text
+direct-user-request       — the user's request itself authorized the write
+                            (no second confirmation prompt needed)
+explicit-user-confirmation — the user confirmed an agent-initiated prompt
+legacy-unspecified        — READ-ONLY; resolved in-memory for pre-v0.1.1
+                            captures. Never accepted for new writes.
 ```
 
 `source_fidelity` is extended in v0.1.1 with two new values:
@@ -388,6 +400,13 @@ producer: agent-derived   → source_fidelity MUST be generated
 producer: agent-original  → source_fidelity MUST be generated
 producer: agent-*         → review_status MUST NOT default to not-required;
                             the runtime coerces it to needs-review.
+producer: agent-faithful  → write_authorization MUST be supplied (hard error)
+producer: agent-derived   → write_authorization MUST be supplied (hard error)
+                            AND derived_from_refs MUST have ≥1 entry (hard error)
+producer: agent-original  → write_authorization MUST be supplied (hard error)
+producer: user            → write_authorization defaults to direct-user-request
+                            with non-blocking CAPTURE_WRITE_AUTHORIZATION_DEFAULTED
+producer: external-extracted → same default as user
 ```
 
 When `producer` is omitted on a new capture, Core falls back to the
@@ -396,35 +415,67 @@ external-extracted) and emits a non-blocking
 `CAPTURE_PRODUCER_DEFAULTED` warning in the report. Host AIs routing
 AI-generated content MUST pass `--producer` explicitly.
 
-#### Natural-language authorization
+When `write_authorization` is omitted on a new capture whose producer is
+`user` or `external-extracted`, Core defaults it to `direct-user-request`
+and emits a non-blocking `CAPTURE_WRITE_AUTHORIZATION_DEFAULTED` warning.
+Host AIs routing user-initiated natural-language requests SHOULD still pass
+`--write-authorization direct-user-request` explicitly so the capture
+record carries an unambiguous provenance signal.
+
+#### Natural-language authorization matrix
 
 ```text
-"I want to learn X."        → topic create ONLY
-"Teach me X."               → topic create ONLY (do NOT auto-capture)
+"I want to learn X."        → topic create ONLY (no capture)
+"Teach me X."               → topic create ONLY (no capture, display only)
 
 "Add a note: <exact words>" → capture add --producer user
+                              --write-authorization direct-user-request
                               (default source_fidelity text-original)
 
 "记一下：<逐字内容>"          → capture add --producer user
+                              --write-authorization direct-user-request
+
+"生成并保存 X."             → capture add --producer agent-original
+                              --write-authorization direct-user-request
+                              (the request itself authorized the write;
+                               do NOT prompt again)
+
+(user reply: "保存")        → capture add --producer agent-original
+                              --write-authorization explicit-user-confirmation
+                              (the user confirmed an agent-initiated prompt)
 
 "Please faithfully rewrite my note about X."
                             → capture add --producer agent-faithful
                               --source-fidelity transformed
+                              --write-authorization direct-user-request
                               --review-status needs-review
 
-"Summarize my notes from today."
-                            → digest generate --profile daily-capture
-                              (if persisting the summary back: producer agent-derived,
-                               source_fidelity generated, review_status needs-review)
+"根据已有材料总结并保存"     → capture add --producer agent-derived
+                              --source-fidelity generated
+                              --write-authorization direct-user-request
+                              --review-status needs-review
+                              --input '{"derived_from_refs":["capture:cap-20260619-001-...","material:mat-..."]}'
 
 "I had an idea, draft something for me."
                             → capture add --producer agent-original
                               --source-fidelity generated
+                              --write-authorization direct-user-request
                               --review-status needs-review
 ```
 
+`derived_from_refs` MUST be supplied via `--input` JSON (no CLI shorthand).
+Each entry must use the `<type>:<id>` format with `<type>` in
+`{capture, material}`. Malformed entries raise `CAPTURE_DERIVED_FROM_REFS_INVALID`.
+
+`write_authorization` is orthogonal to `review_status`. Confirming an
+`explicit-user-confirmation` does NOT auto-promote `review_status` to
+`confirmed`; agent-* captures still surface `CAPTURE_REVIEW_STATUS_COERCED`
+when the caller passed `not-required`. The two signals answer different
+questions ("who authorized the write" vs. "has a human verified the content").
+
 StudyCatch Core has no knowledge of Claw, WeChat, Feishu, or any specific
-upstream channel. Producer classification is the Host's responsibility.
+upstream channel. Producer classification and authorization mapping are the
+Host's responsibility.
 
 ## Typical flows
 

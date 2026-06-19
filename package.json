@@ -30,6 +30,7 @@
     "test:first-run-stabilization": "node --test tests/skills/first-run-stabilization.test.mjs",
     "test:audit-remediation-v011": "node --test tests/skills/audit-remediation-v011.test.mjs",
     "test:producer-and-path-resolution": "node --test tests/skills/producer-and-path-resolution.test.mjs",
-    "test": "node --test tests/bootstrap/runtime-bootstrap.test.mjs tests/foundation/core-foundation.test.mjs tests/business/topic-capture-correction.test.mjs tests/business/material-intake.test.mjs tests/business/review-loop.test.mjs tests/business/feynman-export.test.mjs tests/business/release-scan.test.mjs tests/skills/first-run-stabilization.test.mjs tests/skills/audit-remediation-v011.test.mjs tests/skills/producer-and-path-resolution.test.mjs"
+    "test:write-authorization": "node --test tests/skills/write-authorization.test.mjs",
+    "test": "node --test tests/bootstrap/runtime-bootstrap.test.mjs tests/foundation/core-foundation.test.mjs tests/business/topic-capture-correction.test.mjs tests/business/material-intake.test.mjs tests/business/review-loop.test.mjs tests/business/feynman-export.test.mjs tests/business/release-scan.test.mjs tests/skills/first-run-stabilization.test.mjs tests/skills/audit-remediation-v011.test.mjs tests/skills/producer-and-path-resolution.test.mjs tests/skills/write-authorization.test.mjs"
   }
 }

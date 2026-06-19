@@ -795,9 +795,10 @@ describe('REVIEW-LOOP-REGRESSION: frozen runtimes unchanged', () => {
     assert.equal(result.topic_id, 'topic-r1');
     assert.equal(result.items.length, 1);
     const item = result.items[0];
-    // v0.1.1 adds `producer` to the safe summary so reviewers can see
-    // provenance alongside the existing reduced fields (no OCR text, no paths).
-    assert.deepEqual(Object.keys(item).sort(), ['capture_id', 'captured_at', 'input_type', 'producer', 'review_status', 'source_fidelity', 'topic_id'].sort());
+    // v0.1.1 adds `producer` and `write_authorization` to the safe summary so
+    // reviewers can see provenance and authorization alongside the existing
+    // reduced fields (no OCR text, no paths).
+    assert.deepEqual(Object.keys(item).sort(), ['capture_id', 'captured_at', 'input_type', 'producer', 'review_status', 'source_fidelity', 'topic_id', 'write_authorization'].sort());
   });
 
   it('REVIEW-LOOP-REGRESSION-002: material list public projection still uses unrouted envelope', () => {

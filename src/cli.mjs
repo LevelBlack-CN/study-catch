@@ -313,10 +313,12 @@ function runCapture(parsed) {
       let capture;
       let producerDefaulted = false;
       let reviewStatusCoerced = false;
+      let writeAuthDefaulted = false;
       if (draft) {
         capture = addCapture(result.dataRoot, draft);
         producerDefaulted = capture?.__producer_defaulted === true;
         reviewStatusCoerced = capture?.__review_status_coerced === true;
+        writeAuthDefaulted = capture?.__write_auth_defaulted === true;
       } else {
         const inputType = parsed.flags['input-type'];
         const content = parsed.flags.content;
@@ -333,10 +335,12 @@ function runCapture(parsed) {
           source: parsed.flags.source,
           producer: parsed.flags.producer,
           source_fidelity: parsed.flags['source-fidelity'],
-          review_status: parsed.flags['review-status']
+          review_status: parsed.flags['review-status'],
+          write_authorization: parsed.flags['write-authorization']
         });
         producerDefaulted = capture?.__producer_defaulted === true;
         reviewStatusCoerced = capture?.__review_status_coerced === true;
+        writeAuthDefaulted = capture?.__write_auth_defaulted === true;
       }
 
       // Capture the producer for the coercion warning before stripping
@@ -347,11 +351,13 @@ function runCapture(parsed) {
       if (capture && typeof capture === 'object') {
         delete capture.__producer_defaulted;
         delete capture.__review_status_coerced;
+        delete capture.__write_auth_defaulted;
       }
 
       const warnings = buildCaptureAddWarnings({
         producerDefaulted,
         reviewStatusCoerced,
+        writeAuthDefaulted,
         producer: producerForWarning
       });
 
