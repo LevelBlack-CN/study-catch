@@ -81,7 +81,7 @@ export function parseCliArgs(argv) {
       throw new StudyCatchError('UNKNOWN_SUBCOMMAND', `Unknown capture subcommand: "${subcommand}". Valid: ${CAPTURE_SUBCOMMANDS.join(', ')}.`, {});
     }
     const positionalArgs = positionals.slice(2);
-    return { command: 'capture', help: false, version: false, configPath, outPath: undefined, inputPath, subcommand, positionalArgs, flags: parseExtraFlags(argv, ['--input-type', '--topic-id', '--content', '--corrected-text', '--notes', '--source', '--photo-path', '--input']) };
+    return { command: 'capture', help: false, version: false, configPath, outPath: undefined, inputPath, subcommand, positionalArgs, flags: parseExtraFlags(argv, ['--input-type', '--topic-id', '--content', '--corrected-text', '--notes', '--source', '--photo-path', '--producer', '--source-fidelity', '--review-status', '--write-authorization', '--input']) };
   }
 
   if (command === 'material') {
@@ -297,7 +297,7 @@ export function buildHelpText() {
     '  node src/cli.mjs topic link-plan --config <path> --topic-id <id> --input <json>',
     '',
     'Capture commands:',
-    '  node src/cli.mjs capture add --config <path> --input-type <type> --content <text> [--topic-id <id>]',
+    '  node src/cli.mjs capture add --config <path> --input-type <type> --content <text> [--topic-id <id>] [--producer <p>] [--write-authorization <v>]',
     '  node src/cli.mjs capture add --config <path> --input <json>',
     '  node src/cli.mjs capture list --config <path> --topic-id <id>',
     '  node src/cli.mjs capture pending-review --config <path> --topic-id <id>',
@@ -308,6 +308,10 @@ export function buildHelpText() {
     '  node src/cli.mjs capture reject --config <path> <capture-id>',
     '  node src/cli.mjs capture import --config <path> --photo-path <path> --content <text> [--topic-id <id>]',
     '  node src/cli.mjs capture import --config <path> --input <json>',
+    '    # --producer: user | agent-faithful | agent-derived | agent-original | external-extracted',
+    '    # --write-authorization: direct-user-request | explicit-user-confirmation',
+    '    #   (legacy-unspecified is read-only for pre-v0.1.1 captures)',
+    '    # For agent-derived, derived_from_refs MUST be supplied via --input JSON',
     '',
     'Material commands:',
     '  node src/cli.mjs material import --config <path> --source-file-path <path> [--topic-id <id>] [--material-type <type>]',

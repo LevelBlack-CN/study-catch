@@ -8,7 +8,7 @@ import { createReport, writeJsonReport } from './lib/json-report.mjs';
 import { readJsonObject } from './lib/read-json.mjs';
 import { initWorkspace } from './workspace/init-workspace.mjs';
 import { createTopic, listTopics, switchTopic, currentTopic } from './topic/topic-runtime.mjs';
-import { addCapture, listCaptures, listPendingReview, importHandwrittenPhoto, resolveCaptureTarget, projectImportReport, projectCorrectionReport } from './capture/capture-runtime.mjs';
+import { addCapture, listCaptures, listPendingReview, importHandwrittenPhoto, resolveCaptureTarget, projectImportReport, projectCorrectionReport, buildCaptureAddWarnings } from './capture/capture-runtime.mjs';
 import { confirmCapture, correctCapture, rejectCapture } from './capture/correction-runtime.mjs';
 import { importMaterial, listMaterials, getMaterial } from './material/material-runtime.mjs';
 import { projectImportReport as projectMaterialImportReport, projectListReport as projectMaterialListReport, projectGetReport as projectMaterialGetReport, projectMaterialsListedSummary } from './material/material-report-projection.mjs';
@@ -311,8 +311,14 @@ function runCapture(parsed) {
     if (parsed.subcommand === 'add') {
       const draft = readInputJson(parsed);
       let capture;
+      let producerDefaulted = false;
+      let reviewStatusCoerced = false;
+      let writeAuthDefaulted = false;
       if (draft) {
         capture = addCapture(result.dataRoot, draft);
+        producerDefaulted = capture?.__producer_defaulted === true;
+        reviewStatusCoerced = capture?.__review_status_coerced === true;
+        writeAuthDefaulted = capture?.__write_auth_defaulted === true;
       } else {
         const inputType = parsed.flags['input-type'];
         const content = parsed.flags.content;
@@ -326,15 +332,41 @@ function runCapture(parsed) {
           input_type: inputType,
           content,
           topic_id: parsed.flags['topic-id'],
-          source: parsed.flags.source
+          source: parsed.flags.source,
+          producer: parsed.flags.producer,
+          source_fidelity: parsed.flags['source-fidelity'],
+          review_status: parsed.flags['review-status'],
+          write_authorization: parsed.flags['write-authorization']
         });
+        producerDefaulted = capture?.__producer_defaulted === true;
+        reviewStatusCoerced = capture?.__review_status_coerced === true;
+        writeAuthDefaulted = capture?.__write_auth_defaulted === true;
       }
+
+      // Capture the producer for the coercion warning before stripping
+      // internal flags. producer is part of the public record and remains.
+      const producerForWarning = capture?.producer;
+
+      // Strip internal flags before serializing the public report.
+      if (capture && typeof capture === 'object') {
+        delete capture.__producer_defaulted;
+        delete capture.__review_status_coerced;
+        delete capture.__write_auth_defaulted;
+      }
+
+      const warnings = buildCaptureAddWarnings({
+        producerDefaulted,
+        reviewStatusCoerced,
+        writeAuthDefaulted,
+        producer: producerForWarning
+      });
 
       const report = createReport({
         ok: true,
         command: 'capture',
         status: 'CAPTURE_ADDED',
-        data: { capture }
+        data: { capture },
+        warnings: warnings.length > 0 ? warnings : undefined
       });
       process.stdout.write(JSON.stringify(report, null, 2) + '\n');
       process.exit(0);

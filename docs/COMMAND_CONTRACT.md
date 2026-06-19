@@ -165,18 +165,120 @@ cross-topic-links
 
 ## 5. Agent Intent Mapping
 
-Examples:
+StudyCatch Core only persists what the Host AI declares. It does NOT detect
+whether text was written by a human or by an AI. When the Host routes
+AI-generated content into a capture, it MUST pass `--producer` explicitly.
+It MUST also pass `--write-authorization` explicitly when the producer is
+agent-* so the capture record carries an unambiguous authorization signal.
+
+### 5.1 Topic intent
 
 ```text
-"I want to learn urban tree observation."
-  → topic create
+"I want to learn X."        → topic create ONLY
+"Teach me X."               → topic create ONLY (Host must NOT auto-capture)
+"Let's start studying X."   → topic create ONLY
+"Switch to X."              → topic switch
+"Use X as the active topic." → topic switch
+```
 
-"Switch to urban tree observation."
-  → topic switch
+`topic create` does NOT create a capture. The Host must wait for the topic to
+exist before issuing `capture add`. A user expressing a learning intent is
+NOT authorization to persist a capture.
 
-"Add a note: tree shade changes perceived comfort."
+### 5.2 Capture intent — natural language authorization
+
+```text
+"Add a note: <exact words>."
   → capture add
+  → input_type: text
+  → producer: user
+  → write-authorization: direct-user-request (default; non-blocking warning)
+  → source_fidelity: text-original (default)
 
+"记一下：<逐字内容>。"
+  → capture add
+  → input_type: text
+  → producer: user
+  → write-authorization: direct-user-request (default; non-blocking warning)
+
+"Teach me X."               → NOT authorized to capture (Host must NOT auto-write)
+
+"生成并保存 X。"
+  → capture add
+  → input_type: text
+  → producer: agent-original
+  → write-authorization: direct-user-request (the request itself authorized it;
+                                              do NOT prompt again)
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+
+(user reply: "保存")
+  → capture add
+  → producer: agent-original
+  → write-authorization: explicit-user-confirmation
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+
+"Please faithfully rewrite my note about X."
+  → capture add
+  → input_type: text
+  → producer: agent-faithful
+  → write-authorization: direct-user-request (REQUIRED)
+  → source_fidelity: transformed   (REQUIRED, not default)
+  → review_status: needs-review    (REQUIRED, not default)
+
+"根据已有材料总结并保存"
+  → capture add
+  → producer: agent-derived
+  → write-authorization: direct-user-request (REQUIRED)
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+  → derived_from_refs: REQUIRED (≥1 entry; via --input JSON)
+    e.g. ["capture:cap-20260619-001-ab12","material:mat-20260619-001-cd34"]
+
+"I had an idea about X, draft something for me."
+  → display draft in chat (NO capture)
+  → ask the user "Save it?" / "保存?"
+
+(user reply: "Save it." / "保存")
+  → capture add
+  → input_type: text
+  → producer: agent-original
+  → write-authorization: explicit-user-confirmation (REQUIRED)
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+
+"Draft and save something for me."
+  → capture add
+  → input_type: text
+  → producer: agent-original
+  → write-authorization: direct-user-request (REQUIRED)
+  → source_fidelity: generated     (REQUIRED)
+  → review_status: needs-review    (REQUIRED)
+```
+
+Authorization semantics:
+
+```text
+direct-user-request        — the user's request itself authorized the write.
+                            Use this when the user said "生成并保存" / "draft and save"
+                            in a single turn. Do NOT prompt again.
+explicit-user-confirmation — the user confirmed an agent-initiated prompt.
+                            Use this when the agent asked "Should I save this?"
+                            and the user replied "yes" / "保存".
+legacy-unspecified         — READ-ONLY. Resolved in-memory for pre-v0.1.1
+                            captures. Never accepted for new writes
+                            (CAPTURE_WRITE_AUTHORIZATION_INVALID).
+```
+
+`write_authorization` is orthogonal to `review_status`. Confirming
+`explicit-user-confirmation` does NOT auto-promote `review_status` to
+`confirmed`; agent-* captures still surface `CAPTURE_REVIEW_STATUS_COERCED`
+when the caller passed `not-required`.
+
+### 5.3 Handwritten photo intent
+
+```text
 "Import this handwritten photo."
   → capture import
   → canonical draft: source_file_path + original_extracted_text (content no longer required)
@@ -184,7 +286,13 @@ Examples:
   → success report: reduced safe summary (no OCR text, no paths)
   → temporary positional: importHandwrittenPhoto(dataRoot, workspacePaths, draft, now)
   → missing payload: CAPTURE_IMPORT_DRAFT_REQUIRED
+  → producer: external-extracted (set by import path)
+  → write_authorization: direct-user-request (default; non-blocking warning)
+```
 
+### 5.4 Correction and digest intent
+
+```text
 "Correct the latest handwritten note: ..."
   → capture correct
 
@@ -193,12 +301,40 @@ Examples:
 
 "Summarize today."
   → digest generate --profile daily-capture
+  → Note: the digest itself is generated content. If the Host persists the
+    digest output as a new capture, it MUST use producer: agent-derived,
+    write-authorization: direct-user-request, and supply derived_from_refs.
 
 "Give me the next actions."
   → digest generate --profile action-list
 
 "Suggest tags for the latest note."
   → tag suggest
+```
+
+### 5.5 Cross-cutting rules
+
+```text
+- Core cannot infer the true author of body text. The `producer` field is a
+  Host declaration, not a Core inference.
+- If producer is omitted, Core falls back to the input_type default
+  (text → user, voice → user, handwritten-photo → external-extracted) and
+  emits a non-blocking CAPTURE_PRODUCER_DEFAULTED warning.
+- Host AIs MUST pass --producer explicitly when routing AI-generated content
+  (agent-faithful / agent-derived / agent-original). Omitting it is treated
+  as a user capture and will lose provenance.
+- Host AIs MUST pass --write-authorization explicitly for any agent-* producer.
+  agent-faithful / agent-original without it raise CAPTURE_WRITE_AUTHORIZATION_REQUIRED.
+  agent-derived without it raises CAPTURE_WRITE_AUTHORIZATION_REQUIRED;
+  agent-derived with authorization but missing derived_from_refs raises
+  CAPTURE_AGENT_DERIVED_REQUIRES_SOURCE_REFS.
+- derived_from_refs is supplied ONLY via --input JSON (no CLI shorthand). Each
+  entry must use "<type>:<id>" with type in {capture, material}.
+- write_authorization: legacy-unspecified is read-only for pre-v0.1.1 captures.
+  Supplying it on a new write raises CAPTURE_WRITE_AUTHORIZATION_INVALID.
+- Core has no knowledge of Claw, WeChat, Feishu, or any specific upstream
+  channel. Producer classification and authorization mapping are the Host's
+  responsibility.
 ```
 
 ## 7. Material Intent Mapping

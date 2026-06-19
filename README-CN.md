@@ -103,8 +103,20 @@ v0.1 也不内置 PDF / PNG / HTML 渲染器。这些导出格式会返回 `EXPO
 
 ### 前置条件
 
-- **Node.js ≥ 20**（在终端运行 `node --version` 检查）
+- **Node.js ≥ 20**（在终端运行 `node --version` 检查）。StudyCatch 是 Node.js
+  ESM CLI，运行时强制 `MINIMUM_NODE_MAJOR = 20`，Node 18 及以下不支持。
+- **一个终端 AI Host**（WorkBuddy、Claude Code CLI、Codex，或任何能起子进程
+  的终端 Agent）。StudyCatch 不分发自己的 Host，Core 只暴露 CLI。
 - **macOS / Linux / Windows WSL**（Windows 原生未验证）
+- **对仓库外的某个 data root 有写权限**。Topics / Captures / Materials /
+  Digests / exports 全部存放在该 data root；本仓库本身永远不是 data root。
+
+### 运行时可用性
+
+StudyCatch Core 完全在本地运行。v0.1.1 **没有云组件、没有离线队列、没有
+retry/replay 层**。Host（WorkBuddy、Claude Code CLI 等）必须本地在线才能
+实时接收消息；Host 离线时能从聊天平台恢复多少内容，取决于该平台的服务端
+保留期（通常几小时到几天）。离线可靠性是后续阶段的工作。
 
 ### 直接试用（推荐首次用户）
 

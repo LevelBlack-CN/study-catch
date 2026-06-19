@@ -39,6 +39,60 @@ StudyCatch 是一个本地优先、Markdown 优先、可组合 Agent Adapter 的
 7. Private learning data must never enter the public repository
 8. Research Search and Wiki Promotion are deferred by default
 
+## Prerequisites
+
+- **Node.js ≥ 20.** StudyCatch is a Node.js ESM CLI and the runtime
+  enforces `MINIMUM_NODE_MAJOR = 20`. Check with `node --version` before
+  installing. Node 18 and earlier are not supported in v0.1.1.
+- **A terminal AI host** (WorkBuddy, Claude Code CLI, Codex, or any other
+  terminal agent that can spawn a subprocess). StudyCatch does not
+  distribute its own host; the Core only exposes the CLI.
+- **Write access to a data root outside this repository.** The data root
+  is where your Topics, Captures, Materials, Digests, and exports live.
+  The repository itself is never a data root.
+
+### Runtime availability
+
+StudyCatch Core runs entirely on your local machine. There is **no cloud
+component, no offline queue, no retry or replay layer** in v0.1.1. The
+host (WorkBuddy, Claude Code CLI, etc.) must be running locally for
+real-time message ingestion. If the host is offline, what can be
+recovered from a chat surface depends on that surface's server-side
+retention (typically hours to a few days). Offline reliability is
+planned for a later phase.
+
+## Installation for AI hosts
+
+If an AI host (WorkBuddy, Claude Code CLI, Codex, or any other terminal
+agent) is installing StudyCatch from a public GitHub URL or a ZIP archive,
+the host MUST follow the FIRST_RUN protocol in [`SKILL.md`](./SKILL.md).
+Quick summary:
+
+- **From GitHub URL:** clone → `npm install` → invoke `node src/cli.mjs ...`
+  from the clone. Do NOT rely on a pre-existing global `studycatch` binary
+  unless the user explicitly approves it.
+- **From ZIP:** treat the unzipped Skill root as the source. Locate
+  `src/cli.mjs` inside it. Do NOT silently fall back to an older
+  `npm link`-installed binary.
+- **Workspace:** ask the user to confirm a path inside the host's writable
+  workspace. Verify write access via `studycatch doctor --config <path>` —
+  do not trust the host's file-write tool alone, because a CLI subprocess
+  may have a different permission envelope.
+- **`/tmp` rule:** the user MAY explicitly choose `/tmp` for tests. The
+  Agent MUST NOT silently fall back to `/tmp` when the confirmed path is
+  missing or unwritable.
+- **Runtime report:** after installation, emit:
+  ```text
+  Skill source:    <clone path or ZIP extraction directory>
+  Runtime source:  <absolute path to src/cli.mjs that executed>
+  Config source:   explicit | cwd | home | env
+  Workspace:       <user-confirmed absolute data root>
+  Version:         <output of `studycatch --version`>
+  ```
+
+See [`SKILL.md`](./SKILL.md) for the full FIRST_RUN protocol, exact command
+surface, and host-specific guidance.
+
 ## Quickstart — 10-minute local demo
 
 The fastest way to see StudyCatch do something useful is the synthetic demo

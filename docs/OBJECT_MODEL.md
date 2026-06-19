@@ -44,11 +44,14 @@ captured_at
 topic_id
 source
 input_type
+producer
 routing_method
 routing_confidence
 attachment_refs
 source_fidelity
 review_status
+write_authorization
+derived_from_refs
 status
 content
 original_extracted_text
@@ -81,6 +84,22 @@ input_type:
   file
   markdown-import
 
+producer:
+  user
+  agent-faithful
+  agent-derived
+  agent-original
+  external-extracted
+
+write_authorization:
+  direct-user-request
+  explicit-user-confirmation
+  legacy-unspecified   # read-only for pre-v0.1.1 captures
+
+derived_from_refs:     # array of "<type>:<id>" strings
+  capture:cap-123
+  material:mat-456
+
 routing_method:
   explicit-topic
   active-topic
@@ -99,6 +118,8 @@ source_fidelity:
   original-preserved
   extracted-text-only
   file-original-preserved
+  transformed
+  generated
 
 review_status:
   not-required
@@ -128,6 +149,90 @@ visibility:
   shareable
 ```
 
+Producer semantics (v0.1.1):
+
+```text
+user              — content written or transcribed by the human user
+agent-faithful    — Host AI generated a faithful rewrite that can be traced
+                    back to a specific source; source_fidelity MUST be `transformed`
+agent-derived     — Host AI synthesized content from multiple sources;
+                    source_fidelity MUST be `generated`
+agent-original    — Host AI generated original content not tied to a
+                    specific source; source_fidelity MUST be `generated`
+external-extracted — text extracted from an external source declared by the
+                    user (handwritten photo, scanned document, third-party
+                    note export)
+```
+
+Cross-validation rules:
+
+```text
+1.  producer: user (text)        — source_fidelity defaults to text-original
+2.  producer: agent-faithful     — source_fidelity MUST be `transformed`
+                                   review_status MUST NOT default to not-required
+                                   write_authorization MUST be supplied
+3.  producer: agent-derived      — source_fidelity MUST be `generated`
+                                   review_status MUST NOT default to not-required
+                                   write_authorization MUST be supplied
+                                   derived_from_refs MUST have ≥1 entry
+4.  producer: agent-original     — source_fidelity MUST be `generated`
+                                   review_status MUST NOT default to not-required
+                                   write_authorization MUST be supplied
+5.  producer: external-extracted — source_fidelity defaults to
+                                   extracted-text-only or original-preserved
+6.  When producer is any of {agent-faithful, agent-derived, agent-original}
+    and review_status is not explicitly set, the runtime coerces it to
+    `needs-review` so agent-generated content is always flagged for review.
+7.  write_authorization defaults to `direct-user-request` only for producer
+    in {user, external-extracted}. The default triggers a non-blocking
+    CAPTURE_WRITE_AUTHORIZATION_DEFAULTED warning so Hosts can detect
+    the missing explicit signal and re-issue with --write-authorization.
+8.  write_authorization `legacy-unspecified` is read-only. Supplying it on a
+    new write raises CAPTURE_WRITE_AUTHORIZATION_INVALID.
+9.  derived_from_refs entries MUST use the format `<type>:<id>` where
+    `<type>` is one of {capture, material}. Malformed entries raise
+    CAPTURE_DERIVED_FROM_REFS_INVALID.
+```
+
+Hard errors raised BEFORE any Capture file or Capture ID is committed:
+
+```text
+CAPTURE_WRITE_AUTHORIZATION_REQUIRED
+  — agent-faithful / agent-derived / agent-original without write_authorization
+CAPTURE_WRITE_AUTHORIZATION_INVALID
+  — value not in {direct-user-request, explicit-user-confirmation, legacy-unspecified}
+  — value `legacy-unspecified` on a new write
+CAPTURE_AGENT_DERIVED_REQUIRES_SOURCE_REFS
+  — producer agent-derived without ≥1 non-empty entry in derived_from_refs
+CAPTURE_DERIVED_FROM_REFS_INVALID
+  — derived_from_refs is not an array, contains non-strings, or
+    uses an unknown prefix
+```
+
+Compatibility (v0.1.0 → v0.1.1):
+
+```text
+- Captures written by v0.1.0 do NOT carry the producer field on disk.
+- When the runtime loads them (getCapture / listCaptures / pending-review),
+  the producer is resolved in-memory to the input_type default
+  (text → user, voice → user, handwritten-photo → external-extracted).
+- Captures written by v0.1.0 do NOT carry write_authorization either.
+- When the runtime loads them, write_authorization is resolved in-memory
+  to `legacy-unspecified`. The on-disk record is never rewritten.
+- New captures written via the CLI without an explicit --producer flag
+  still succeed, but the runtime emits a non-blocking
+  CAPTURE_PRODUCER_DEFAULTED warning in the report so Host AIs can detect
+  the missing provenance signal and re-issue with --producer.
+- New captures written by user / external-extracted producers without an
+  explicit --write-authorization flag still succeed, but the runtime emits
+  a non-blocking CAPTURE_WRITE_AUTHORIZATION_DEFAULTED warning.
+- Host AIs MUST pass --producer explicitly when routing AI-generated content.
+- Host AIs MUST pass --write-authorization explicitly for any agent-*
+  producer; the runtime hard-errors otherwise.
+- Host AIs MUST supply derived_from_refs via --input JSON when persisting
+  agent-derived content. There is no CLI shorthand.
+```
+
 Rules:
 
 1. `text` defaults to `text-original`.
@@ -139,6 +244,14 @@ Rules:
    * or `review_status: corrected`
 6. Original extracted text must never be silently overwritten.
 7. `digest_refs` records which Digest objects consumed the Capture.
+8. The runtime cannot detect whether a body was authored by a human or an
+   AI; it only validates the `producer`/`source_fidelity`/`review_status`/
+   `write_authorization`/`derived_from_refs` combination that the Host
+   declares. Host AIs are responsible for the truthfulness of these claims.
+9. write_authorization is orthogonal to review_status. Confirming an
+   explicit-user-confirmation does NOT auto-promote review_status to
+   `confirmed`; agent-* captures still surface a CAPTURE_REVIEW_STATUS_COERCED
+   warning when the caller passed `not-required`.
 
 ## 3. CorrectionRecord
 

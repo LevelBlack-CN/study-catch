@@ -52,10 +52,10 @@ describe('Runtime Bootstrap Tests', () => {
   });
 
   describe('BOOT-002: --version', () => {
-    it('exits 0 and equals 0.0.0', () => {
+    it('exits 0 and equals 0.1.1', () => {
       const r = runCli(['--version']);
       assert.equal(r.exitCode, 0);
-      assert.equal(r.stdout.trim(), '0.0.0');
+      assert.equal(r.stdout.trim(), '0.1.1');
     });
   });
 
